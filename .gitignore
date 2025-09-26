@@ -3,6 +3,7 @@
 # Ignore dataset and log folders created during simulations
 dataset/
 log/
+simulation/
 
 # Ignore Apptainer image files
 *.sif

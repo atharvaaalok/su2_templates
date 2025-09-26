@@ -27,7 +27,11 @@ def su2_simulation_func(
     simulation_data_save_dir,
     max_iterations,
     conv_residual,
-    angle_of_attack_deg
+    angle_of_attack_deg,
+    template_cfg_file_path,
+    math_problem = 'DIRECT',
+    cfl_adapt = 'YES',
+    show_errors = False
 ):
     
     # Create directory for storing airfoil simulation data
@@ -61,13 +65,13 @@ def su2_simulation_func(
 
 
     # Run simulation
-    available_simulations = ['EULER', 'RANS']
+    available_simulations = ['euler', 'rans']
     assert type_of_simulation in available_simulations, \
         f'{type_of_simulation} not found in available simulations: {available_simulations}'
 
     simulation_start_time = time.time()
 
-    template_cfg_file_path = Path(__file__).resolve().parent / f'su2_{type_of_simulation}_template.cfg'
+    template_cfg_file_path = template_cfg_file_path
     cfg_file_path = airfoil_simulation_dir / f'su2_{type_of_simulation}.cfg'
     shutil.copy(template_cfg_file_path, cfg_file_path)
 
@@ -75,12 +79,16 @@ def su2_simulation_func(
     lines = []
     with open(cfg_file_path, 'r') as cfg_f:
         for line in cfg_f:
+            if line.strip().startswith('MATH_PROBLEM='):
+                line = f'MATH_PROBLEM= {math_problem}\n'
             if line.strip().startswith('MACH_NUMBER='):
                 line = f'MACH_NUMBER= {Mach_num}\n'
             elif line.strip().startswith('ITER='):
                 line = f'ITER= {max_iterations}\n'
             elif line.strip().startswith('REYNOLDS_NUMBER='):
                 line = f'REYNOLDS_NUMBER= {Re}\n'
+            elif line.strip().startswith('CFL_ADAPT='):
+                line = f'CFL_ADAPT= {cfl_adapt}\n'
             elif line.strip().startswith('CONV_RESIDUAL_MINVAL='):
                 line = f'CONV_RESIDUAL_MINVAL= {math.log10(conv_residual)}\n'
             elif line.strip().startswith('MESH_FILENAME='):
@@ -93,8 +101,9 @@ def su2_simulation_func(
 
 
     with open(os.devnull, 'w') as devnull:
+        stdout = devnull if not show_errors else None
         subprocess.run(['SU2_CFD', cfg_file_path.name], check = True,
-                       cwd = cfg_file_path.parent, stdout = devnull, stderr = subprocess.STDOUT)
+                       cwd = cfg_file_path.parent, stdout = stdout, stderr = subprocess.STDOUT)
 
     simulation_end_time = time.time()
 
@@ -204,6 +213,12 @@ def su2_simulation_func(
         flow_arr['Eddy_Viscosity'] = vtk_to_numpy(flow_data.GetArray('Eddy_Viscosity'))
 
     np.save(airfoil_simulation_dir / 'flow.npy', flow_arr)
+
+
+    # Copy restart_flow.dat file into solution_flow.dat to be available for adjoint computations
+    restart_flow_file_path = airfoil_simulation_dir / 'restart_flow.dat'
+    solution_flow_file_path = airfoil_simulation_dir / 'solution_flow.dat'
+    shutil.copy(restart_flow_file_path, solution_flow_file_path)
 
 
     return simulation_info
