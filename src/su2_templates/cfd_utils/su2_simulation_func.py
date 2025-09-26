@@ -78,7 +78,6 @@ def su2_adjoint_func(
         
         history_data = np.genfromtxt(adjoint_history_data_file_path, delimiter = ',', skip_header = 1)
         history_cols = {header: history_data[:, i] for i, header in enumerate(history_headers)}
-        print(history_cols)
 
         total_iterations = history_cols['Inner_Iter'][-1]
 
