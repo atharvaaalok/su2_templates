@@ -1,0 +1,20 @@
+[project]
+name = "su2_templates"
+version = "0.1.0"
+description = "Code templates for SU2 simulations."
+readme = "README.md"
+authors = [
+    { name = "Atharva Aalok", email = "atharvaaalok@gmail.com" }
+]
+requires-python = ">=3.12.0"
+dependencies = [
+    "gmsh>=4.14.1",
+    "ipykernel>=6.30.1",
+    "matplotlib>=3.10.6",
+    "numpy>=2.3.3",
+    "vtk>=9.5.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.8.17,<0.9.0"]
+build-backend = "uv_build"
