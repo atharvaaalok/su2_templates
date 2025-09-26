@@ -15,6 +15,129 @@ from .mesh_func import mesh_func
 from .mesh_utils import get_fan_points
 
 
+def su2_adjoint_func(
+    airfoil_name,
+    angle_of_attack_deg,
+    simulation_data_save_dir,
+    type_of_simulation,
+    max_iterations,
+    conv_residual,
+    show_errors = False
+):
+    # Save simulation information
+    adjoint_simulation_info = {'airfoil_name': airfoil_name, 'AoA': angle_of_attack_deg}
+
+    airfoil_simulation_dir = simulation_data_save_dir / airfoil_name / f'AoA_{str(angle_of_attack_deg)}'
+
+    # Copy restart_flow.dat file into solution_flow.dat to be available for adjoint computations
+    restart_flow_file_path = airfoil_simulation_dir / 'restart_flow.dat'
+    solution_flow_file_path = airfoil_simulation_dir / 'solution_flow.dat'
+    shutil.copy(restart_flow_file_path, solution_flow_file_path)
+    
+
+    # Run adjoint simulation
+    simulation_start_time = time.time()
+
+    cfg_file_path = airfoil_simulation_dir / f'su2_{type_of_simulation}.cfg'
+    adjoint_cfg_file_path = airfoil_simulation_dir / f'su2_{type_of_simulation}_adjoint.cfg'
+    shutil.copy(cfg_file_path, adjoint_cfg_file_path)
+
+    # Modify appropriate contents of the adjoint configuration file
+    lines = []
+    with open(adjoint_cfg_file_path, 'r') as cfg_f:
+        for line in cfg_f:
+            if line.strip().startswith('MATH_PROBLEM='):
+                line = f'MATH_PROBLEM= CONTINUOUS_ADJOINT\n'
+            elif line.strip().startswith('ITER='):
+                line = f'ITER= {max_iterations}\n'
+            elif line.strip().startswith('CONV_RESIDUAL_MINVAL='):
+                line = f'CONV_RESIDUAL_MINVAL= {math.log10(conv_residual)}\n'
+            elif line.strip().startswith('CONV_FILENAME='):
+                line = f'CONV_FILENAME= adjoint_history'
+            lines.append(line)
+    
+    # Update configuration file information
+    with open(adjoint_cfg_file_path, 'w') as cfg_f:
+        cfg_f.writelines(lines)
+
+
+    with open(os.devnull, 'w') as devnull:
+        stdout = devnull if not show_errors else None
+        subprocess.run(['SU2_CFD', adjoint_cfg_file_path.name], check = True,
+                       cwd = adjoint_cfg_file_path.parent, stdout = stdout, stderr = subprocess.STDOUT)
+
+    simulation_end_time = time.time()
+
+
+    # Read last line from adjoint_history.csv and get the total iterations the simulation ran for
+    adjoint_history_data_file_path = airfoil_simulation_dir / 'adjoint_history.csv'
+    with open(adjoint_history_data_file_path, 'r') as history_f:
+        for line in history_f:
+            history_headers = [header.strip().strip('"') for header in line.strip().split(',')]
+            break
+        
+        history_data = np.genfromtxt(adjoint_history_data_file_path, delimiter = ',', skip_header = 1)
+        history_cols = {header: history_data[:, i] for i, header in enumerate(history_headers)}
+        print(history_cols)
+
+        total_iterations = history_cols['Inner_Iter'][-1]
+
+
+    adjoint_simulation_info['simulation_time'] = simulation_end_time - simulation_start_time
+    adjoint_simulation_info['converged'] = True if total_iterations < (max_iterations - 1) else False
+    adjoint_simulation_info['total_iterations'] = int(total_iterations)
+
+    # Save simulation info in a json file
+    adjoint_simulation_info_filename = airfoil_simulation_dir / f'adjoint_simulation_info.json'
+    with open(adjoint_simulation_info_filename, 'w') as adjoint_simulation_json_file:
+        json.dump(adjoint_simulation_info, adjoint_simulation_json_file, indent = 4)
+    
+
+    # Get the generated data into numpy arrays for easy loading and processing later
+
+    # Read history data and save as .npy
+    with open(adjoint_history_data_file_path, 'r') as history_f:
+        for line in history_f:
+            history_headers = []
+            history_headers_repeated = [header.strip().strip('"') for header in line.strip().split(',')]
+            history_headers_set = set()
+            for header in history_headers_repeated:
+                if header not in history_headers_set:
+                    history_headers.append(header)
+                    history_headers_set.add(header)
+            break
+
+        history_data = np.genfromtxt(adjoint_history_data_file_path, delimiter = ',', skip_header = 1)
+
+        # Save as .npy file - table format to keep all data together
+        N_history = history_data.shape[0]
+        history_arr = np.zeros(N_history,
+                               dtype = [(header, history_data.dtype) for header in history_headers])
+        for i, header in enumerate(history_headers):
+            history_arr[header] = history_data[:, i]
+        np.save(airfoil_simulation_dir / 'adjoint_history.npy', history_arr)
+    
+
+    # Read adjoint surface flow data and save as .npy
+    adjoint_surface_data_file_path = airfoil_simulation_dir / f'surface_adjoint.csv'
+    with open(adjoint_surface_data_file_path, 'r') as surface_f:
+        for line in surface_f:
+            surface_headers = [header.strip().strip('"') for header in line.strip().split(',')]
+            break
+
+        surface_data = np.genfromtxt(adjoint_surface_data_file_path, delimiter = ',', skip_header = 1)
+
+        # Save as .npy file - table format to keep all data together
+        N_surface = surface_data.shape[0]
+        surface_arr = np.zeros(N_surface,
+                               dtype = [(header, surface_data.dtype) for header in surface_headers])
+        for i, header in enumerate(surface_headers):
+            surface_arr[header] = surface_data[:, i]
+        np.save(airfoil_simulation_dir / 'surface_adjoint.npy', surface_arr)
+
+    return adjoint_simulation_info
+
+
 def su2_simulation_func(
     airfoil_name,
     X,
@@ -29,7 +152,6 @@ def su2_simulation_func(
     conv_residual,
     angle_of_attack_deg,
     template_cfg_file_path,
-    math_problem = 'DIRECT',
     cfl_adapt = 'YES',
     show_errors = False
 ):
@@ -79,8 +201,6 @@ def su2_simulation_func(
     lines = []
     with open(cfg_file_path, 'r') as cfg_f:
         for line in cfg_f:
-            if line.strip().startswith('MATH_PROBLEM='):
-                line = f'MATH_PROBLEM= {math_problem}\n'
             if line.strip().startswith('MACH_NUMBER='):
                 line = f'MACH_NUMBER= {Mach_num}\n'
             elif line.strip().startswith('ITER='):
@@ -213,12 +333,6 @@ def su2_simulation_func(
         flow_arr['Eddy_Viscosity'] = vtk_to_numpy(flow_data.GetArray('Eddy_Viscosity'))
 
     np.save(airfoil_simulation_dir / 'flow.npy', flow_arr)
-
-
-    # Copy restart_flow.dat file into solution_flow.dat to be available for adjoint computations
-    restart_flow_file_path = airfoil_simulation_dir / 'restart_flow.dat'
-    solution_flow_file_path = airfoil_simulation_dir / 'solution_flow.dat'
-    shutil.copy(restart_flow_file_path, solution_flow_file_path)
 
 
     return simulation_info
